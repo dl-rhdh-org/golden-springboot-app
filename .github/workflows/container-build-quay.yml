@@ -1,0 +1,47 @@
+
+# Builds and pushes to Red Hat Quay. Requires QUAY_USERNAME and QUAY_PASSWORD secrets.
+name: Container image (Quay)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  QUAY_REGISTRY: cc-registry-quay-openshift-operators.apps.cluster-6d65r.dynamic2.redhatworkshops.io
+  QUAY_ORGANIZATION: demo-apps
+
+concurrency:
+  group: container-quay-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Quay
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.QUAY_REGISTRY }}
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ env.QUAY_REGISTRY }}/${{ env.QUAY_ORGANIZATION }}/${{ github.event.repository.name }}:latest
+            ${{ env.QUAY_REGISTRY }}/${{ env.QUAY_ORGANIZATION }}/${{ github.event.repository.name }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+

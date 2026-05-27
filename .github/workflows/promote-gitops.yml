@@ -1,0 +1,101 @@
+
+# Runs after "Container image (Quay)" succeeds on main. Waits for the GitOps manifest on
+# main (RHDH PR merged), then updates the Deployment image for Argo CD sync.
+name: Promote image to GitOps
+
+on:
+  workflow_run:
+    workflows: ["Container image (Quay)"]
+    types: [completed]
+  workflow_dispatch:
+
+env:
+  QUAY_REGISTRY: cc-registry-quay-openshift-operators.apps.cluster-6d65r.dynamic2.redhatworkshops.io
+  QUAY_ORGANIZATION: demo-apps
+  GITOPS_OWNER: dl-rhdh-org
+  GITOPS_REPO: infrastructure-gitops-repo
+  GITOPS_MANIFEST: deployments/apps/golden-springboot-app/workload.yaml
+  GITOPS_WAIT_ATTEMPTS: "30"
+  GITOPS_WAIT_SECONDS: "30"
+
+concurrency:
+  group: gitops-promote-${{ github.event.workflow_run.head_repository.full_name || github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (
+        github.event.workflow_run.conclusion == 'success'
+        && github.event.workflow_run.head_branch == 'main'
+      )
+    steps:
+      - name: Resolve app repository context
+        id: ctx
+        env:
+          WF_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "repo=${{ github.repository }}" >> "$GITHUB_OUTPUT"
+            echo "sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "repo=${WF_REPO}" >> "$GITHUB_OUTPUT"
+            echo "sha=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compute image reference
+        id: meta
+        env:
+          REPO_FULL: ${{ steps.ctx.outputs.repo }}
+          SHA: ${{ steps.ctx.outputs.sha }}
+        run: |
+          repo_name="${REPO_FULL##*/}"
+          image="${QUAY_REGISTRY}/${QUAY_ORGANIZATION}/${repo_name}:sha-${SHA}"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+          echo "repo_name=${repo_name}" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for GitOps manifest on main
+        env:
+          GITOPS_PAT: ${{ secrets.GITOPS_PAT }}
+        run: |
+          set -eux
+          api="https://api.github.com/repos/${GITOPS_OWNER}/${GITOPS_REPO}/contents/${GITOPS_MANIFEST}"
+          attempts="${GITOPS_WAIT_ATTEMPTS}"
+          pause="${GITOPS_WAIT_SECONDS}"
+          for attempt in $(seq 1 "${attempts}"); do
+            code="$(curl -sS -o /dev/null -w '%{http_code}' \
+              -H "Authorization: Bearer ${GITOPS_PAT}" \
+              -H "Accept: application/vnd.github+json" \
+              "${api}?ref=main")"
+            if [ "${code}" = "200" ]; then
+              echo "Found ${GITOPS_MANIFEST} on main (attempt ${attempt}/${attempts})."
+              exit 0
+            fi
+            echo "Manifest not on main yet (HTTP ${code}); attempt ${attempt}/${attempts}. Merge the RHDH GitOps PR."
+            sleep "${pause}"
+          done
+          echo "Timed out waiting for ${GITOPS_MANIFEST}. Merge the GitOps PR, then re-run this workflow."
+          exit 1
+
+      - name: Update GitOps manifest
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          GITOPS_PAT: ${{ secrets.GITOPS_PAT }}
+        run: |
+          set -eux
+          git clone "https://x-access-token:${GITOPS_PAT}@github.com/${GITOPS_OWNER}/${GITOPS_REPO}.git" infra
+          cd infra
+          git pull origin main
+          test -f "${GITOPS_MANIFEST}" || { echo "Missing ${GITOPS_MANIFEST} after wait."; exit 1; }
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.3/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+          yq -i '(select(.kind == "Deployment") | .spec.template.spec.containers[0].image) = strenv(IMAGE)' "${GITOPS_MANIFEST}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "${GITOPS_MANIFEST}"
+          git diff --staged --quiet && echo "No image change" && exit 0
+          git commit -m "chore(gitops): promote ${GITHUB_REPOSITORY} to ${IMAGE}"
+          git push origin HEAD
+

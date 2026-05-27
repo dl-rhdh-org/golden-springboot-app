@@ -1,0 +1,43 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: golden-springboot-app
+  title: golden-springboot-app
+  description: "Spring Boot service on cluster1 via GitOps (Quay + Argo CD)"
+  tags:
+    - java
+    - spring-boot
+    - maven
+    - quay
+    - gitops
+    - openshift
+    - acm
+    - golden-path
+  links:
+    - url: https://github.com/dl-rhdh-org/golden-springboot-app
+      title: Source repository
+      icon: github
+    - url: https://github.com/dl-rhdh-org/golden-springboot-app/actions
+      title: GitHub Actions
+      icon: github
+    - url: https://github.com/dl-rhdh-org/infrastructure-gitops-repo/tree/main/deployments/apps/golden-springboot-app
+      title: GitOps manifests
+      icon: catalog
+    - url: https://cc-registry-quay-openshift-operators.apps.cluster-6d65r.dynamic2.redhatworkshops.io/repository/demo-apps/golden-springboot-app
+      title: Quay repository
+      icon: dashboard
+  annotations:
+    github.com/project-slug: dl-rhdh-org/golden-springboot-app
+    backstage.io/source-location: url:https://github.com/dl-rhdh-org/golden-springboot-app/tree/main/
+    backstage.io/techdocs-ref: dir:.
+    backstage.io/kubernetes-cluster: cluster1
+    backstage.io/kubernetes-namespace: golden-springboot-app
+    backstage.io/kubernetes-label-selector: app.kubernetes.io/part-of=golden-springboot-app
+    backstage.io/kubernetes-id: golden-springboot-app
+    argocd/app-name: dev-app-golden-springboot-app
+    argocd/instance-name: main
+spec:
+  type: service
+  lifecycle: experimental
+  owner: group:default/platform-team
+  system: core-architecture
